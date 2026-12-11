@@ -3157,6 +3157,16 @@ void homekit_server_process(homekit_server_t *server) {
 //=====================================================
 bool homekit_mdns_started = false;
 
+// The ESP8266 core only uses MDNS.update() to drive the probe/announce
+// timers of the mDNS responder. Incoming queries are answered directly
+// from the lwIP UDP receive callback and do not depend on update().
+//
+// Calling update() on every loop() iteration is therefore pure overhead
+// (the main loop runs thousands of times per second), so poll it at a
+// fixed interval instead - the same approach ESPHome uses.
+#define HOMEKIT_MDNS_UPDATE_INTERVAL_MS 50
+static uint32_t homekit_mdns_last_update = 0;
+
 void homekit_mdns_init(homekit_server_t *server) {
 	INFO("Configuring MDNS");
 
@@ -3625,7 +3635,13 @@ void arduino_homekit_setup(homekit_server_config_t *config) {
 
 void arduino_homekit_loop() {
 	if (homekit_mdns_started) {
-		MDNS.update();
+		// Poll the mDNS responder at a fixed rate instead of on every
+		// loop() iteration (see the comment on homekit_mdns_started).
+		uint32_t now = millis();
+		if (now - homekit_mdns_last_update >= HOMEKIT_MDNS_UPDATE_INTERVAL_MS) {
+			homekit_mdns_last_update = now;
+			MDNS.update();
+		}
 	}
 	if (running_server != nullptr) {
 		if (!running_server->paired) {
