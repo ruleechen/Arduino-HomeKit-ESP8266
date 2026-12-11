@@ -3381,15 +3381,27 @@ void homekit_server_init(homekit_server_config_t *config) {
 	}
 	homekit_storage_pairing_iterator_done(&pairing_it);
 
+	// Advertise the accessory over mDNS *before* the SRP pre-initialization.
+	//
+	// arduino_homekit_preinit() spends ~10s on 3072-bit SRP modexps
+	// (crypto_srp_init + crypto_srp_get_public_key). Publishing mDNS first
+	// makes the accessory show up in the Home app right after boot instead
+	// of ~10s later, so the (unavoidable) SRP pre-initialization overlaps
+	// with the time the user spends entering the setup code.
+	homekit_mdns_init(server);
+
 	if (!server->paired) {
+		INFO_HEAP();
 		if (!arduino_homekit_preinit(server)) {
 			ERROR("Error in arduino_homekit_preinit, please check and retry");
+			ERROR("If this repeats, the SRP pre-initialization ran out of heap."
+				  " Try removing ARDUINO_HOMEKIT_SRP_FAST from src/user_settings.h");
 			system_restart();
 			return;
 		}
+		INFO_HEAP();
 	}
 
-	homekit_mdns_init(server);
 	HOMEKIT_NOTIFY_EVENT(server, HOMEKIT_EVENT_SERVER_INITIALIZED);
 	homekit_server_process(server);
 
@@ -3539,8 +3551,7 @@ bool arduino_homekit_preinit(homekit_server_t *server) {
 	delay(10);
 
 	if (r) {
-		//CLIENT_ERROR(context, "Failed to dump SPR public key (code %d)", r);
-		ERROR("Failed to dump SPR public key (code %d)");
+		ERROR("Failed to dump SPR public key (code %d)", r);
 		pairing_context_free(preinit_pairing_context);
 		preinit_pairing_context = NULL;
 		// In preinit, we should not send response

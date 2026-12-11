@@ -1906,6 +1906,24 @@ int mp_exptmod_fast (mp_int * G, mp_int * X, mp_int * P, mp_int * Y,
   	}
 #endif
 
+  /* The M table below is indexed with (1 << winsize) entries, so winsize
+   * must never exceed log2(TAB_SIZE). With MP_LOW_MEM (TAB_SIZE == 32)
+   * that caps winsize at 5; anything larger writes past the end of the
+   * table (heap corruption under WOLFSSL_SMALL_STACK, stack corruption
+   * otherwise).
+   */
+  {
+    int maxWinsize = 0;
+    while ((1 << (maxWinsize + 1)) <= TAB_SIZE) {
+      maxWinsize++;
+    }
+    if (winsize > maxWinsize) {
+      INFO("Call mp_exptmod_fast in integer.c, winsize %d clamped to %d",
+           winsize, maxWinsize);
+      winsize = maxWinsize;
+    }
+  }
+
   /* init M array */
   /* init first cell */
   if ((err = mp_init_size(&M[1], P->alloc)) != MP_OKAY) {
@@ -2053,6 +2071,14 @@ int mp_exptmod_fast (mp_int * G, mp_int * X, mp_int * P, mp_int * Y,
   bitbuf = 0;
 
   for (;;) {
+    /* For ESP8266,
+     * call `yield()` to run WiFi task,
+     * to prevent WiFi disconnection while heavy crypto computing.
+     * (Same as s_mp_exptmod() -- without it the Montgomery path starves
+     * the WiFi task for the whole 3072-bit modexp.)
+     */
+    yield();
+
     /* grab next digit as required */
     if (--bitcnt == 0) {
       /* if digidx == -1 we are out of digits so break */
@@ -3435,6 +3461,24 @@ int s_mp_exptmod (mp_int * G, mp_int * X, mp_int * P, mp_int * Y, int redmode)
 	  winsize = ESP_INTEGER_WINSIZE;
   }
 #endif
+
+  /* The M table below is indexed with (1 << winsize) entries, so winsize
+   * must never exceed log2(TAB_SIZE). With MP_LOW_MEM (TAB_SIZE == 32)
+   * that caps winsize at 5; anything larger writes past the end of the
+   * table (heap corruption under WOLFSSL_SMALL_STACK, stack corruption
+   * otherwise).
+   */
+  {
+    int maxWinsize = 0;
+    while ((1 << (maxWinsize + 1)) <= TAB_SIZE) {
+      maxWinsize++;
+    }
+    if (winsize > maxWinsize) {
+      INFO("Call s_mp_exptmod in integer.c, winsize %d clamped to %d",
+           winsize, maxWinsize);
+      winsize = maxWinsize;
+    }
+  }
 
   /* init M array */
   /* init first cell */
