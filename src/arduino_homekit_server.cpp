@@ -596,22 +596,24 @@ int client_send_encrypted_(client_context_t *context,
 	return 0;
 }
 
+// Decrypt the HAP frames contained in `payload`.
+//
+// A HAP frame is
+//     <2: little endian length n of the ciphertext>
+//     <n: ciphertext>
+//     <16: Poly1305 tag>
+// and decrypts to exactly n plaintext bytes. The plaintext is therefore
+// never longer than the encrypted input, so `decrypted` needs room for
+// `payload_size` bytes.
+//
+// Returns the number of input bytes that were consumed. Decryption stops
+// at the first incomplete frame; the caller keeps the remaining bytes and
+// prepends them to the next read. *decrypted_size is set to the number of
+// plaintext bytes that were produced.
 int client_decrypt_(client_context_t *context,
 		byte *payload, size_t payload_size, byte *decrypted, size_t *decrypted_size) {
-	if (!context || !context->encrypted)
+	if (!context || !context->encrypted || !decrypted || !decrypted_size)
 		return -1;
-
-	const size_t block_size = 1024 + 16 + 2;
-	size_t required_decrypted_size = payload_size / block_size * 1024;
-	if (payload_size % block_size > 0)
-		required_decrypted_size += payload_size % block_size - 16 - 2;
-
-	if (*decrypted_size < required_decrypted_size) {
-		*decrypted_size = required_decrypted_size;
-		return -2;
-	}
-
-	*decrypted_size = required_decrypted_size;
 
 	byte nonce[12];
 	memset(nonce, 0, sizeof(nonce));
@@ -620,7 +622,13 @@ int client_decrypt_(client_context_t *context,
 	int decrypted_offset = 0;
 
 	while (payload_offset < payload_size) {
-		size_t chunk_size = payload[payload_offset] + payload[payload_offset + 1] * 256;
+		if (payload_size - payload_offset < 2) {
+			// The length field of the next frame has not arrived yet
+			break;
+		}
+
+		size_t chunk_size = (size_t) payload[payload_offset]
+				+ (size_t) payload[payload_offset + 1] * 256;
 		if (chunk_size + 18 > payload_size - payload_offset) {
 			// Unfinished chunk
 			break;
@@ -633,9 +641,11 @@ int client_decrypt_(client_context_t *context,
 			x /= 256;
 		}
 
-		size_t decrypted_len = *decrypted_size - decrypted_offset;
-		int r = crypto_chacha20poly1305_decrypt(context->write_key, nonce, payload + payload_offset,
-				2, payload + payload_offset + 2, chunk_size + 16, decrypted, &decrypted_len);
+		size_t decrypted_len = chunk_size;
+		int r = crypto_chacha20poly1305_decrypt(context->write_key, nonce,
+				payload + payload_offset, 2,
+				payload + payload_offset + 2, chunk_size + 16,
+				decrypted + decrypted_offset, &decrypted_len);
 		if (r) {
 			ERROR("Failed to chacha decrypt payload (code %d)", r);
 			return -1;
@@ -645,6 +655,7 @@ int client_decrypt_(client_context_t *context,
 		payload_offset += chunk_size + 18;
 	}
 
+	*decrypted_size = decrypted_offset;
 	return payload_offset;
 }
 
@@ -2893,30 +2904,48 @@ void homekit_client_process(client_context_t *context) {
 	}
 	CLIENT_DEBUG(context, "Got %d incomming data, encrypted is %s",
 			data_len, context->encrypted ? "true" : "false");
-	byte *payload = (byte*) context->data;
-	size_t payload_size = (size_t) data_len;
+
+	// Bytes that have been read but could not be processed yet (the tail of
+	// an incomplete encrypted frame) stay at the front of the buffer and are
+	// combined with the next read.
+	size_t buffered = context->data_available + (size_t) data_len;
 
 	byte *decrypted = NULL;
 	size_t decrypted_size = 0;
+	byte *payload;
+	size_t payload_size;
 
 	if (context->encrypted) {
 		CLIENT_DEBUG(context, "Decrypting data");
 
-		client_decrypt_(context, context->data, data_len, NULL, &decrypted_size);
-
-		decrypted = (byte*) malloc(decrypted_size);
-		int r = client_decrypt_(context, context->data, data_len, decrypted, &decrypted_size);
-
-		if (r < 0) {
-			CLIENT_ERROR(context, "Invalid client data");
-			free(decrypted);
+		// The plaintext is never longer than the encrypted input
+		decrypted = (byte*) malloc(buffered);
+		if (!decrypted) {
+			CLIENT_ERROR(context, "Failed to allocate %d bytes to decrypt", buffered);
+			context->disconnect = true;
+			homekit_server_close_client(context->server, context);
 			return;
 		}
-		context->data_available = data_len - r;
-		if (r && context->data_available) {
-			memmove(context->data, &context->data[r], context->data_available);
+
+		int consumed = client_decrypt_(context, context->data, buffered,
+				decrypted, &decrypted_size);
+		if (consumed < 0) {
+			CLIENT_ERROR(context, "Invalid client data");
+			free(decrypted);
+			// The frame could not be authenticated, the stream is out of
+			// sync from here on: drop the connection.
+			context->disconnect = true;
+			homekit_server_close_client(context->server, context);
+			return;
 		}
-		CLIENT_DEBUG(context, "Decrypted %d bytes, available %d", decrypted_size, context->data_available);
+
+		// Keep whatever could not be decrypted yet for the next read
+		context->data_available = buffered - consumed;
+		if (context->data_available) {
+			memmove(context->data, &context->data[consumed], context->data_available);
+		}
+		CLIENT_DEBUG(context, "Decrypted %d bytes, available %d",
+				decrypted_size, context->data_available);
 
 		payload = decrypted;
 		payload_size = decrypted_size;
@@ -2924,6 +2953,8 @@ void homekit_client_process(client_context_t *context) {
 			print_binary("Decrypted data", payload, payload_size);
 	} else {
 		context->data_available = 0;
+		payload = (byte*) context->data;
+		payload_size = (size_t) data_len;
 	}
 
 	current_client_context = context;
@@ -3102,16 +3133,21 @@ void homekit_server_process(homekit_server_t *server) {
 
 	client_context_t *context = server->clients;
 	while (context) {
-		//homekit_client_process includes {handle data and stop disconnected client}
-//		do{
-//			if(homekit_client_need_process_data(context)){
-//				CLIENT_INFO(context, "Step is %d", context->step);
-//			}
-//			delay(10);
-		homekit_client_process(context);
-//		} while(homekit_client_need_process_data(context));
+		// homekit_client_process() closes and frees the client when the
+		// connection is gone, so remember the next client before the call.
+		client_context_t *next = context->next;
 
-		context = context->next;
+		// This used to loop here while homekit_client_need_process_data()
+		// was true, with a delay(10) in every iteration. That only spun on
+		// the socket waiting for the next pairing message - the message
+		// arrives whenever the client feels like sending it - while
+		// blocking the main loop, and with it MDNS.update() and the
+		// characteristic notifications, for the whole round trip. So it
+		// is not restored; client_decrypt_() now handles a message that
+		// is split over several reads instead.
+		homekit_client_process(context);
+
+		context = next;
 	}
 	homekit_server_process_notifications(server);
 }

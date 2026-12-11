@@ -33,3 +33,12 @@
 
 # Others
 .DS_STORE
+
+# Host benchmark artifacts (extras/bench/build.sh)
+extras/bench/bench_*
+extras/bench/n_group.h
+
+# Host test artifacts (extras/test/build.sh)
+extras/test/decrypt_test
+extras/test/*.inc
+extras/test/head_server.cpp
