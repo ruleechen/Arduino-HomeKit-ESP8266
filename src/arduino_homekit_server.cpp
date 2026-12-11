@@ -618,8 +618,8 @@ int client_decrypt_(client_context_t *context,
 	byte nonce[12];
 	memset(nonce, 0, sizeof(nonce));
 
-	int payload_offset = 0;
-	int decrypted_offset = 0;
+	size_t payload_offset = 0;
+	size_t decrypted_offset = 0;
 
 	while (payload_offset < payload_size) {
 		if (payload_size - payload_offset < 2) {
@@ -656,7 +656,7 @@ int client_decrypt_(client_context_t *context,
 	}
 
 	*decrypted_size = decrypted_offset;
-	return payload_offset;
+	return (int) payload_offset;
 }
 
 void client_notify_characteristic(homekit_characteristic_t *ch, homekit_value_t value,
