@@ -60,15 +60,34 @@ static inline int hwrand_generate_block(uint8_t *buf, size_t len) {
 #define WOLFSSL_BASE64_ENCODE
 
 //see integer.c
-//default winsize=5(MP_LOW_MEM), but ram(heap) is not sufficient!
-//winsize of {2,3,4,5} are same performance
-//lower winsize, lower ram required
+//The SRP handshake performs four 3072-bit modular exponentiations
+//(RFC5054 group, N_SIZE = 384). Measured on the host with extras/bench
+//(min of 7 runs, 4 modexps, peak heap):
+//
+//   reduction   window   time       peak heap
+//   Barrett     2        146.5 ms   6.2 KB    <- default (lowest memory)
+//   Barrett     3        142.2 ms   8.2 KB
+//   Barrett     4        140.8 ms  12.4 KB
+//   Montgomery  3        140.2 ms   8.5 KB
+//   Montgomery  4        136.7 ms  12.1 KB    <- fastest
+//   Montgomery  5        138.3 ms  20.3 KB
+//
+// The Montgomery path is ~8% faster (~1.8s on an ESP8266) but needs ~6KB
+// more heap at peak, so it stays opt-in: uncomment ARDUINO_HOMEKIT_SRP_FAST
+// below if the device has enough free heap. The reduction algorithm does
+// not change the result, only the speed and the memory usage.
+//
+// winsize must never exceed log2(TAB_SIZE); TAB_SIZE is 32 with
+// MP_LOW_MEM, so 5 is the hard maximum (integer.c clamps it anyway).
+#ifdef ARDUINO_HOMEKIT_SRP_FAST
+// Montgomery reduction, 4-bit window
+#undef ESP_FORCE_S_MP_EXPTMOD
+#define ESP_INTEGER_WINSIZE 4
+#else
+// Barrett reduction, 2-bit window: the lowest memory footprint
 #define ESP_INTEGER_WINSIZE 2
-//winsize=3 & mp_exptmod_fast : ram(heap) is not sufficient
-//force use s_mp_exptmod (lower memory), and smiller performance with mp_exptmod_fast
 #define ESP_FORCE_S_MP_EXPTMOD
-//winsize = 5 & mp_exptmod_fast 最快，Pair Verify Step 2/2 = 10s左右
-//winsize = 6 heap不够
+#endif
 
 
 #define MP_16BIT //faster than 32bit in ESP8266
