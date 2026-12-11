@@ -98,12 +98,17 @@ static inline int hwrand_generate_block(uint8_t *buf, size_t len) {
 #define ED25519_SMALL  //关联ED25519，关闭这个之后编译dram会超（stack mem太大）
 //`.bss' is not within region `dram0_0_seg'
 
-#else
-// crypto.c  crypto_ed25519_verify
-// No sufficient ram to run ge_double_scalarmult_vartime in ge_operations.c
-// Run the ge_double_scalarmult_vartime in ge_low_mem
-#define ESP_GE_DOUBLE_SCALARMULT_VARTIME_LOWMEM
-
 #endif
+// The default configuration uses the complete implementation in
+// ge_operations.c. It is correct and ~18x faster than the double-and-add
+// ladder in ge_low_mem.c (measured, see extras/bench/ed25519).
+//
+// Do not define ESP_GE_DOUBLE_SCALARMULT_VARTIME_LOWMEM here: that macro
+// only replaces ge_double_scalarmult_vartime(), while ge_tobytes(),
+// ge_frombytes_negate_vartime() and sc_reduce() still come from
+// ge_operations.c. The two use different field element representations
+// (32 byte little endian vs. radix 2^25.5), so the result is garbage and
+// no signature ever verifies. Use ED25519_SMALL (see
+// ARDUINO_HOMEKIT_LOWROM above) for a consistent low memory build.
 
 #endif

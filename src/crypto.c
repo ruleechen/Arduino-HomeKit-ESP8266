@@ -465,14 +465,25 @@ int crypto_ed25519_verify(
     */
     yield();
 #endif
-    int verified;
+    int verified = 0;
     int r = wc_ed25519_verify_msg(
         signature, signature_size,
         message, message_size,
         &verified, (ed25519_key *)key
     );
-    //return (r == 0) && (verified == 1);
-    return !r && !verified;
+    /* Returns 0 on success, like the other crypto_* functions.
+     *
+     * wc_ed25519_verify_msg() sets verified to 1 when the signature is
+     * correct. It returns 0 in that case and SIG_VERIFY_E when the
+     * comparison of the recomputed R against the signature failed.
+     *
+     * The previous implementation returned "!r && !verified", which is 0
+     * (success) for both a correct and an incorrect signature, so the
+     * verification never rejected anything. */
+    if (r != 0) {
+        return r;
+    }
+    return verified == 1 ? 0 : -1;
 #endif
 }
 

@@ -6636,11 +6636,22 @@ where a = a[0]+256*a[1]+...+256^31 a[31].
 and b = b[0]+256*b[1]+...+256^31 b[31].
 B is the Ed25519 base point (x,4/5) with x positive.
 */
+
+/* The slide windows are only needed by ge_double_scalarmult_vartime() and
+ * are not used while the main loop runs. Keeping them in .bss instead of
+ * on the stack saves 512 bytes of stack, which matters on the ESP8266:
+ * the Arduino loop() runs on a 4096 byte CONT stack and the frame of
+ * ge_double_scalarmult_vartime() would otherwise be 2368 bytes.
+ * ed25519 verification is not reentrant, so a single shared buffer is
+ * enough. */
+static signed char ge_aslide[256];
+static signed char ge_bslide[256];
+
 int ge_double_scalarmult_vartime(ge_p2 *r, const unsigned char *a,
                                  const ge_p3 *A, const unsigned char *b)
 {
-  signed char aslide[256];
-  signed char bslide[256];
+  signed char *aslide = ge_aslide;
+  signed char *bslide = ge_bslide;
   ge_cached Ai[8]; /* A,3A,5A,7A,9A,11A,13A,15A */
   ge_p1p1 t;
   ge_p3 u;
