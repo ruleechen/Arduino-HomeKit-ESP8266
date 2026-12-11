@@ -37,6 +37,8 @@
 # Host benchmark artifacts (extras/bench/build.sh)
 extras/bench/bench_*
 extras/bench/n_group.h
+extras/bench/ed25519/bench_*
+extras/bench/ed25519/pairing_test_*
 
 # Host test artifacts (extras/test/build.sh)
 extras/test/decrypt_test

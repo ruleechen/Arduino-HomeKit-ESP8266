@@ -1,4 +1,13 @@
-# SRP / bignum benchmark
+# Benchmarks
+
+Two benchmarks that measure the code of this library on the host:
+
+* this file: the wolfSSL big-integer code that `src/crypto.c` uses for
+  SRP-6a.
+* [`ed25519/README.md`](ed25519/README.md): the ed25519 signing and
+  verification that the pairing handshake uses.
+
+## SRP / bignum benchmark
 
 Measures the wolfSSL big-integer code that this library ships in
 `src/wolfcrypt/src/integer.c`, using the 3072-bit RFC5054 group that
